@@ -91,6 +91,12 @@ router.post('/api/reservation/user/getSuperUserInfo', authMiddleware(1), labMidd
     }
 });
 
+// 預約日期限制
+const ReservationDays = {
+    normal: 6,
+    lab: 7
+};
+
 // 獲取預約狀態
 router.post('/api/reservation/user/getSpecificReservationData', authMiddleware(1), labMiddleware, async (req, res) => {
 
@@ -130,16 +136,20 @@ router.post('/api/reservation/user/getSpecificReservationData', authMiddleware(1
 
         // 一般使用者最多查詢至 T+6
         const maxDate = new Date(today);
-        maxDate.setDate(maxDate.getDate() + 6);
+        maxDate.setDate(maxDate.getDate() + ReservationDays.normal);
+
+        // 依使用者身分決定最終顯示天數
+        const maxDays = isLabUser ? ReservationDays.lab : ReservationDays.normal;
+
+        // 計算最終顯示結束日期
+        const displayMaxDate = new Date(today);
+        displayMaxDate.setDate(displayMaxDate.getDate() + maxDays);
 
         // 前端傳入日期
         const startDate = new Date(date[0]);
         const endDate = new Date(date[1]);
 
-        if (
-            isNaN(startDate.getTime()) ||
-            isNaN(endDate.getTime())
-        ) {
+        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
             return res.send({
                 type: 'error',
                 data: [],
@@ -151,15 +161,11 @@ router.post('/api/reservation/user/getSpecificReservationData', authMiddleware(1
         endDate.setHours(0, 0, 0, 0);
 
         // 驗證前端傳入的日期範圍
-        if (
-            startDate < today ||
-            endDate > maxDate ||
-            startDate > endDate
-        ) {
+        if (startDate < today || endDate > maxDate || startDate > endDate) {
             return res.send({
                 type: 'error',
                 data: [],
-                message: '僅能查詢今天至未來六天的預約資料。'
+                message: `僅能查詢今天至未來 ${ReservationDays.normal} 天的預約資料。`
             });
         }
 
@@ -169,6 +175,10 @@ router.post('/api/reservation/user/getSpecificReservationData', authMiddleware(1
         // 同 Lab 使用者額外提前開放一天
         if (isLabUser) {
             queryEndDate.setDate(queryEndDate.getDate() + 1);
+
+            if (queryEndDate > displayMaxDate) {
+                queryEndDate.setTime(displayMaxDate.getTime());
+            }
         }
 
         // 取得預約使用者 Token
@@ -227,7 +237,7 @@ router.post('/api/reservation/user/getSpecificReservationData', authMiddleware(1
             // 判斷是否為 Lab 額外提前開放的日期
             const isExtraDay = (
                 isLabUser &&
-                currentDate.getTime() === queryEndDate.getTime()
+                currentDate.getTime() === displayMaxDate.getTime()
             );
 
             const title = `${displayMonth}/${displayDay} (${isExtraDay ? '提前開放' : weekList[currentDate.getDay()]})`;
@@ -283,7 +293,6 @@ router.post('/api/reservation/user/getSpecificReservationData', authMiddleware(1
 });
 
 
-
 // 預約或取消預約
 router.post('/api/reservation/user/handleReserve', authMiddleware(1), labMiddleware, async (req, res) => {
 
@@ -308,6 +317,28 @@ router.post('/api/reservation/user/handleReserve', authMiddleware(1), labMiddlew
         const now = new Date();
 
         if (method === 'reserve') {
+
+            // 判斷是否為同實驗室使用者
+            const isLabUser = req.user.lab == equipment.asset;
+
+            // 取得今天日期
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+
+            // 計算最晚可預約日期
+            const maxDate = new Date(today);
+            maxDate.setDate(maxDate.getDate() + (isLabUser ? ReservationDays.lab : ReservationDays.normal));
+
+            // 前端傳入預約日期
+            const targetDate = new Date(`${reserve_date}T00:00:00`);
+
+            // 驗證預約日期範圍
+            if (isNaN(targetDate.getTime()) || targetDate < today || targetDate > maxDate) {
+                return res.send({
+                    type:'error',
+                    message: isLabUser ? '僅能預約今天至未來七天內的時段。' : '僅能預約今天至未來六天內的時段。'
+                });
+            }
 
             // 只能預約當前時間之後的時段
             if (reserveDateTime <= now) {
@@ -379,7 +410,7 @@ router.post('/api/reservation/user/handleReserve', authMiddleware(1), labMiddlew
             type:'success',
             message: method === 'reserve' ? '預約時段成功！' : '預約取消成功！'
         });
-        
+
     } catch (e) {
         console.log(e);
 

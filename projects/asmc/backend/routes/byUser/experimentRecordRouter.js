@@ -74,62 +74,40 @@ router.get('/api/experimentRecords/user/getData', authMiddleware(7), async (req,
 router.post('/api/experimentRecords/user/register', authMiddleware(7), async (req, res) => {
 
     const token = uuidv4();
-    const { name } = req.body;
+    const { name, template } = req.body;
 
-    if (!name) {
-        return res.send({
-            type: 'error',
-            message: '註冊資料不可為空。'
-        });
-    }
+    if (!name) return res.send({ type: 'error', message: '註冊資料不可為空。' });
 
     try {
 
-        const existingExperimentRecord = await experimentRecordModel.findOne({ name });
+        const [existingExperimentRecord, copyTarget] = await Promise.all([
+            experimentRecordModel.findOne({ name }).select('_id'),
+            template ? experimentRecordModel.findOne({ token: template }).select('recipe') : null
+        ]);
+
         if (existingExperimentRecord) {
-            return res.send({
-                type: 'error',
-                message: '實驗計畫已存在，請選擇其他名稱。'
-            });
+            return res.send({ type: 'error', message: '實驗計畫已存在，請選擇其他名稱。' });
         }
 
+        const recipe = copyTarget?.recipe || [];
+
         const now = format(new Date(), 'yyyy-MM-dd HH:mm:ss');
-        
+
         const newExperimentRecord = new experimentRecordModel({
-            createTime: now,
-            token,
-            name,
-            owner: req.user.token
+            createTime: now, token, name, owner: req.user.token, recipe
         });
         await newExperimentRecord.save();
 
-        let rootFolder = await cloudModel.findOne({
-            name: '實驗數據',
-            type: 'folder',
-            parent: null,
-            owner: 'System'
-        });
+        let rootFolder = await cloudModel.findOne({ name: '實驗數據', type: 'folder', parent: null, owner: 'System' }).select('token');
 
         if (!rootFolder) {
-            const rootRes = await createFolder({
-                name: '實驗數據',
-                parent: null,
-                owner: 'System'
-            });
+            const rootRes = await createFolder({ name: '實驗數據', parent: null, owner: 'System' });
             rootFolder = rootRes.data;
         }
 
-        await createFolder({
-            token,
-            name,
-            parent: rootFolder.token,
-            owner: req.user.token
-        });
+        await createFolder({ token, name, parent: rootFolder.token, owner: req.user.token });
 
-        return res.send({
-            type: 'success',
-            message: '實驗計畫註冊成功。' 
-        });
+        return res.send({ type: 'success', message: '實驗計畫註冊成功。' });
 
     } catch (e) {
         console.log(e);
@@ -139,6 +117,7 @@ router.post('/api/experimentRecords/user/register', authMiddleware(7), async (re
         });
     }
 });
+
 
 // 刪除計劃項目
 router.post('/api/experimentRecords/user/delete', authMiddleware(7), async (req, res) => {
@@ -348,6 +327,39 @@ router.post('/api/experimentRecords/user/save', authMiddleware(7), async (req, r
     }
 });
 
+// 獲取模板
+router.get('/api/experimentRecords/user/getTemplateList', authMiddleware(7), async (req, res) => {
+
+    try {
+
+        // 根據 group 決定查詢條件
+        let query = { owner: req.user.token, isDeleted: false };
+        const experimentRecords = await experimentRecordModel.find(query).lean();
+
+        const output = experimentRecords.map((experimentRecord) => {
+
+            return {
+                label: experimentRecord.name,
+                value: experimentRecord.token,
+            };
+        }).reverse();
+
+        return res.send({
+            type: 'success',
+            data: output,
+            message: '實驗計畫模板獲取成功！'
+        });
+
+    } catch (e) {
+        console.log(e);
+
+        return res.send({
+            type: 'error',
+            message: '伺服器錯誤，請洽客服人員協助。'
+        });
+    }
+
+});
 
 
 module.exports = router;

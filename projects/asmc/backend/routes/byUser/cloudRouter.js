@@ -231,10 +231,8 @@ router.post('/api/cloud/user/upload', authMiddleware(7), upload.single('file'), 
 
                 await file.save();
 
-
                 return res.send({
                     type: 'success',
-                    data: file,
                     message: '檔案上傳成功。'
                 });
 
@@ -282,11 +280,14 @@ router.post('/api/cloud/user/createFolder', authMiddleware(7), async (req, res) 
             return res.send({ type: 'error', message: result.message });
         }
 
+        const { owner, ...resultData } = result.data.toObject();
+
         return res.send({
             type: 'success',
-            data: result.data,
+            data: resultData,
             message: result.message
         });
+        
     } catch (e) {
         console.log(e);
         return res.send({
